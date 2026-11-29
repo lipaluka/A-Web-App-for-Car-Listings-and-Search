@@ -109,7 +109,7 @@ app.get('/api/ja', (req, res) => {
 
 app.get('/api/oglasi', async (req, res) => {
     try {
-        const uvjeti = [];
+        const uvjeti = ['arhiviran_u IS NULL'];
         const vrijednosti = [];
 
         const dodaj = (uvjet, vrijednost) => {
@@ -266,7 +266,7 @@ app.put('/api/oglasi/:id', trebaPrijavu, async (req, res) => {
             `UPDATE oglas SET
                 marka = $1, model = $2, godina = $3, cijena = $4, kilometraza = $5,
                 snaga_kw = $6, gorivo = $7, mjenjac = $8, pogon = $9, opis = $10
-             WHERE id = $11 AND korisnik_id = $12
+             WHERE id = $11 AND korisnik_id = $12 AND arhiviran_u IS NULL
              RETURNING *`,
             [podaci.marka, podaci.model, podaci.godina, podaci.cijena, podaci.kilometraza,
              podaci.snaga_kw, podaci.gorivo, podaci.mjenjac, podaci.pogon, podaci.opis,
@@ -274,7 +274,12 @@ app.put('/api/oglasi/:id', trebaPrijavu, async (req, res) => {
         );
 
         if (rezultat.rows.length === 0) {
-            return res.status(404).json({ greska: 'Oglas ne postoji ili nije tvoj.' });
+            const o = rezultat.rows[0];
+            const k = req.session.korisnik;
+            if (o.arhiviran_u && !(k && (k.uloga === 'admin' || k.id === o.korisnik_id))) {
+                return res.status(404).json({ greska: 'Oglas ne postoji' });
+            }
+            
         }
         res.json(rezultat.rows[0]);
     } catch (err) {
@@ -282,6 +287,74 @@ app.put('/api/oglasi/:id', trebaPrijavu, async (req, res) => {
         res.status(500).json({ greska: 'Greška na serveru' });
     }
 });
+
+
+const asinkrono = fn => (req, res) => fn(req, res).catch(err => {
+    console.error(err);
+    res.status(500).json({ greska: 'Greška na serveru' });
+});
+
+const idIzParametra = req => {
+    const id = Number(req.params.id);
+    return Number.isInteger(id) ? id : null;
+};
+
+const ADMIN_OGLASI_SQL = `
+    SELECT o.id, o.marka, o.model, o.godina, o.cijena, o.datum_objave, o.arhiviran_u,
+           k.ime, k.prezime, k.email
+    FROM oglas o JOIN korisnik k ON k.id = o.korisnik_id`;
+
+app.get('/api/admin/oglasi', trebaAdmina, asinkrono(async (req, res) => {
+    const r = await pool.query(`${ADMIN_OGLASI_SQL}
+        WHERE o.arhiviran_u IS NULL ORDER BY o.datum_objave DESC`);
+    res.json(r.rows);
+}));
+
+app.get('/api/admin/arhiva', trebaAdmina, asinkrono(async (req, res) => {
+    const r = await pool.query(`${ADMIN_OGLASI_SQL}
+        WHERE o.arhiviran_u IS NOT NULL ORDER BY o.arhiviran_u DESC`);
+    res.json(r.rows);
+}));
+
+app.post('/api/admin/oglasi/:id/arhiviraj', trebaAdmina, asinkrono(async (req, res) => {
+    const id = idIzParametra(req);
+    if (id === null) return res.status(400).json({ greska: 'Neispravan id' });
+
+    const r = await pool.query(
+        'UPDATE oglas SET arhiviran_u = NOW() WHERE id = $1 AND arhiviran_u IS NULL', [id]);
+    if (r.rowCount === 0) return res.status(404).json({ greska: 'Oglas nije pronađen' });
+    res.json({ ok: true });
+}));
+
+app.post('/api/admin/oglasi/:id/vrati', trebaAdmina, asinkrono(async (req, res) => {
+    const id = idIzParametra(req);
+    if (id === null) return res.status(400).json({ greska: 'Neispravan id' });
+
+    const r = await pool.query(
+        'UPDATE oglas SET arhiviran_u = NULL WHERE id = $1 AND arhiviran_u IS NOT NULL', [id]);
+    if (r.rowCount === 0) return res.status(404).json({ greska: 'Oglas nije u arhivi' });
+    res.json({ ok: true });
+}));
+
+// Trajno brisanje: samo oglasa koji je već u arhivi
+app.delete('/api/admin/oglasi/:id', trebaAdmina, asinkrono(async (req, res) => {
+    const id = idIzParametra(req);
+    if (id === null) return res.status(400).json({ greska: 'Neispravan id' });
+
+    const r = await pool.query(
+        'DELETE FROM oglas WHERE id = $1 AND arhiviran_u IS NOT NULL', [id]);
+    if (r.rowCount === 0) return res.status(404).json({ greska: 'Oglas nije u arhivi' });
+    res.json({ ok: true });
+}));
+
+app.get('/api/admin/korisnici', trebaAdmina, asinkrono(async (req, res) => {
+    const r = await pool.query(`
+        SELECT k.id, k.ime, k.prezime, k.email, k.telefon, k.uloga,
+               COUNT(o.id) FILTER (WHERE o.arhiviran_u IS NULL) AS broj_oglasa
+        FROM korisnik k LEFT JOIN oglas o ON o.korisnik_id = k.id
+        GROUP BY k.id ORDER BY k.id`);
+    res.json(r.rows);
+}));
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Server radi na http://localhost:${PORT}`));

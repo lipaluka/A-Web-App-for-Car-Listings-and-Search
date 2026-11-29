@@ -367,3 +367,45 @@ h1{
 .gumb-link:hover {
     background: blue;
 }
+
+.tablica-omotac {
+    overflow-x: auto;
+}
+
+.tablica {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.tablica th,
+.tablica td {
+    padding: 8px 10px;
+    border: 1px solid #ddd;
+    text-align: left;
+}
+
+.tablica th {
+    background: #f2f2f2;
+}
+
+.gumb-mali {
+    padding: 5px 10px;
+    margin-right: 6px;
+    border: none;
+    border-radius: 5px;
+    background: darkblue;
+    color: #fff;
+    cursor: pointer;
+}
+
+.gumb-mali:hover {
+    background: blue;
+}
+
+.gumb-mali.opasno {
+    background: #b00020;
+}
+
+.gumb-mali.opasno:hover {
+    background: #e00028;
+}

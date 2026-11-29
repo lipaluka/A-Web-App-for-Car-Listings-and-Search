@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin: korisnici</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <nav>
+        <ul class="izbornik">
+            <li><a href="index.html">Početna</a></li>
+            <li><a href="pretraga.html">Pretraga automobila</a></li>
+            <li id="korisnicki-izbornik"><a href="prijava.html">Prijava / Registracija</a></li>
+            <li><a href="info.html">Info</a></li>
+            <li><a href="">Spremljeni oglasi</a></li>
+        </ul>
+    </nav>
+
+    <main class="pocetna">
+        <h2>Pregled korisnika</h2>
+        <div class="tablica-omotac">
+            <table class="tablica">
+                <thead>
+                    <tr>
+                        <th>ID</th><th>Ime i prezime</th><th>Email</th>
+                        <th>Telefon</th><th>Uloga</th><th>Aktivnih oglasa</th>
+                    </tr>
+                </thead>
+                <tbody id="admin-korisnici"></tbody>
+            </table>
+        </div>
+    </main>
+
+    <footer class="kontakt_info">
+        <p>&copy; 2026 Web App for Car Listings. All rights reserved.</p>
+        <p>Kontakt: luka.lipovac.sb@gmail.com</p>
+        <p>Tel: 099/765/7544</p>
+    </footer>
+
+    <script src="js/auth.js"></script>
+    <script src="js/admin.js"></script>
+</body>
+</html>
