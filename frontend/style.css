@@ -409,3 +409,28 @@ h1{
 .gumb-mali.opasno:hover {
     background: #e00028;
 }
+
+.gumb-spremi {
+    margin-top: 8px;
+    margin-left: 8px;
+    padding: 8px 14px;
+    border: 1px solid darkblue;
+    border-radius: 6px;
+    background: #fff;
+    color: darkblue;
+    font-size: 1rem;
+    cursor: pointer;
+}
+
+.gumb-spremi:hover {
+    background: #e8ecff;
+}
+
+.gumb-spremi[data-spremljen="1"] {
+    background: darkblue;
+    color: #fff;
+}
+
+.gumb-spremi[data-spremljen="1"]:hover {
+    background: blue;
+}

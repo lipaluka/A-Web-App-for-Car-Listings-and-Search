@@ -21,7 +21,7 @@ async function ucitajMojeOglase() {
             uredi.className = 'gumb';
             uredi.textContent = 'Uredi';
             return uredi;
-        });
+        }, false);
     } catch (err) {
         console.error(err);
         kontejner.textContent = 'Došlo je do greške pri učitavanju oglasa.';
