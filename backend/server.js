@@ -356,5 +356,58 @@ app.get('/api/admin/korisnici', trebaAdmina, asinkrono(async (req, res) => {
     res.json(r.rows);
 }));
 
+// ---------- Spremljeni oglasi ----------
+// Popis oglasa koje je korisnik spremio (arhivirani se ne prikazuju)
+app.get('/api/spremljeni', trebaPrijavu, asinkrono(async (req, res) => {
+    const r = await pool.query(
+        `SELECT o.*
+         FROM spremljeni_oglas s JOIN oglas o ON o.id = s.oglas_id
+         WHERE s.korisnik_id = $1 AND o.arhiviran_u IS NULL
+         ORDER BY s.datum_spremanja DESC`,
+        [req.session.korisnik.id]
+    );
+    res.json(r.rows);
+}));
+
+// Samo id-evi: koristi ih gumb "Spremi" da zna koji su oglasi već spremljeni
+app.get('/api/spremljeni/ids', trebaPrijavu, asinkrono(async (req, res) => {
+    const r = await pool.query(
+        'SELECT oglas_id FROM spremljeni_oglas WHERE korisnik_id = $1',
+        [req.session.korisnik.id]
+    );
+    res.json(r.rows.map(red => red.oglas_id));
+}));
+
+// Spremi oglas
+app.post('/api/spremljeni/:id', trebaPrijavu, asinkrono(async (req, res) => {
+    const id = idIzParametra(req);
+    if (id === null) return res.status(400).json({ greska: 'Neispravan id' });
+
+    const postoji = await pool.query(
+        'SELECT 1 FROM oglas WHERE id = $1 AND arhiviran_u IS NULL', [id]);
+    if (postoji.rows.length === 0) {
+        return res.status(404).json({ greska: 'Oglas ne postoji' });
+    }
+
+    await pool.query(
+        `INSERT INTO spremljeni_oglas (korisnik_id, oglas_id)
+         VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [req.session.korisnik.id, id]
+    );
+    res.status(201).json({ ok: true });
+}));
+
+// Ukloni iz spremljenih
+app.delete('/api/spremljeni/:id', trebaPrijavu, asinkrono(async (req, res) => {
+    const id = idIzParametra(req);
+    if (id === null) return res.status(400).json({ greska: 'Neispravan id' });
+
+    await pool.query(
+        'DELETE FROM spremljeni_oglas WHERE korisnik_id = $1 AND oglas_id = $2',
+        [req.session.korisnik.id, id]
+    );
+    res.json({ ok: true });
+}));
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Server radi na http://localhost:${PORT}`));
