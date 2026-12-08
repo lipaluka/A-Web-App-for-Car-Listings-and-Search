@@ -4,6 +4,9 @@ const session = require('express-session');
 const bcrypt = require('bcryptjs');
 const path = require('path');
 const pool = require('./db');
+const fs = require('fs');
+const crypto = require('crypto');
+const multer = require('multer');
 
 const app = express();
 app.use(express.json());
@@ -14,6 +17,33 @@ app.use(session({
     cookie: { httpOnly: true, sameSite: 'lax', maxAge: 1000 * 60 * 60 * 8 }
 }));
 app.use(express.static(path.join(__dirname, '..', 'frontend')));
+
+const UPLOADS_DIR = path.join(__dirname, 'uploads');
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+app.use('/uploads', express.static(UPLOADS_DIR, {
+    setHeaders: res => res.set('X-Content-Type-Options', 'nosniff')
+}));
+
+const MAX_SLIKA = 15;
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024, files: MAX_SLIKA }
+});
+
+function vrstaSlike(buf) {
+    if (buf.length > 3 && buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) return 'jpg';
+    if (buf.length > 8 && buf.subarray(0, 8).equals(
+        Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))) return 'png';
+    if (buf.length > 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF'
+        && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'webp';
+    return null;
+}
+
+const NASLOVNA_SLIKA_SQL = `(SELECT sl.datoteka FROM slika_oglasa sl
+    WHERE sl.oglas_id = o.id ORDER BY sl.redoslijed, sl.id LIMIT 1) AS naslovna_slika`;
+
+const obrisiDatoteku = naziv =>
+    fs.promises.unlink(path.join(UPLOADS_DIR, path.basename(naziv))).catch(() => {});
 
 function trebaPrijavu(req, res, next) {
     if (!req.session.korisnik) {
@@ -149,7 +179,7 @@ app.get('/api/oglasi', async (req, res) => {
 
         const where = uvjeti.length ? 'WHERE ' + uvjeti.join(' AND ') : '';
         const rezultat = await pool.query(
-            `SELECT * FROM oglas ${where} ORDER BY datum_objave DESC`,
+            `SELECT o.*, ${NASLOVNA_SLIKA_SQL} FROM oglas o ${where} ORDER BY o.datum_objave DESC`,
             vrijednosti
         );
         res.json(rezultat.rows);
@@ -230,7 +260,9 @@ app.post('/api/oglasi', trebaPrijavu, async (req, res) => {
 app.get('/api/moji-oglasi', trebaPrijavu, async (req, res) => {
     try {
         const rezultat = await pool.query(
-            'SELECT * FROM oglas WHERE korisnik_id = $1 ORDER BY datum_objave DESC',
+            `SELECT o.*, ${NASLOVNA_SLIKA_SQL} FROM oglas o
+            WHERE o.korisnik_id = $1 AND o.arhiviran_u IS NULL
+            ORDER BY o.datum_objave DESC`,
             [req.session.korisnik.id]
         );
         res.json(rezultat.rows);
@@ -247,7 +279,19 @@ app.get('/api/oglasi/:id', async (req, res) => {
 
         const rezultat = await pool.query('SELECT * FROM oglas WHERE id = $1', [id]);
         if (rezultat.rows.length === 0) return res.status(404).json({ greska: 'Oglas ne postoji' });
-        res.json(rezultat.rows[0]);
+
+        const oglas = rezultat.rows[0];
+        const k = req.session.korisnik;
+        if (oglas.arhiviran_u && !(k && (k.uloga === 'admin' || k.id === oglas.korisnik_id))) {
+            return res.status(404).json({ greska: 'Oglas ne postoji' });
+        }
+
+        const slike = await pool.query(
+            'SELECT id, datoteka FROM slika_oglasa WHERE oglas_id = $1 ORDER BY redoslijed, id',
+            [id]
+        );
+        oglas.slike = slike.rows;
+        res.json(oglas);
     } catch (err) {
         console.error(err);
         res.status(500).json({ greska: 'Greška na serveru' });
@@ -336,14 +380,17 @@ app.post('/api/admin/oglasi/:id/vrati', trebaAdmina, asinkrono(async (req, res) 
     res.json({ ok: true });
 }));
 
-// Trajno brisanje: samo oglasa koji je već u arhivi
 app.delete('/api/admin/oglasi/:id', trebaAdmina, asinkrono(async (req, res) => {
     const id = idIzParametra(req);
     if (id === null) return res.status(400).json({ greska: 'Neispravan id' });
 
+    const slike = await pool.query(
+        'SELECT datoteka FROM slika_oglasa WHERE oglas_id = $1', [id]);
     const r = await pool.query(
         'DELETE FROM oglas WHERE id = $1 AND arhiviran_u IS NOT NULL', [id]);
     if (r.rowCount === 0) return res.status(404).json({ greska: 'Oglas nije u arhivi' });
+
+    await Promise.all(slike.rows.map(s => obrisiDatoteku(s.datoteka)));
     res.json({ ok: true });
 }));
 
@@ -356,8 +403,7 @@ app.get('/api/admin/korisnici', trebaAdmina, asinkrono(async (req, res) => {
     res.json(r.rows);
 }));
 
-// ---------- Spremljeni oglasi ----------
-// Popis oglasa koje je korisnik spremio (arhivirani se ne prikazuju)
+
 app.get('/api/spremljeni', trebaPrijavu, asinkrono(async (req, res) => {
     const r = await pool.query(
         `SELECT o.*
@@ -369,7 +415,6 @@ app.get('/api/spremljeni', trebaPrijavu, asinkrono(async (req, res) => {
     res.json(r.rows);
 }));
 
-// Samo id-evi: koristi ih gumb "Spremi" da zna koji su oglasi već spremljeni
 app.get('/api/spremljeni/ids', trebaPrijavu, asinkrono(async (req, res) => {
     const r = await pool.query(
         'SELECT oglas_id FROM spremljeni_oglas WHERE korisnik_id = $1',
@@ -378,7 +423,6 @@ app.get('/api/spremljeni/ids', trebaPrijavu, asinkrono(async (req, res) => {
     res.json(r.rows.map(red => red.oglas_id));
 }));
 
-// Spremi oglas
 app.post('/api/spremljeni/:id', trebaPrijavu, asinkrono(async (req, res) => {
     const id = idIzParametra(req);
     if (id === null) return res.status(400).json({ greska: 'Neispravan id' });
@@ -397,7 +441,6 @@ app.post('/api/spremljeni/:id', trebaPrijavu, asinkrono(async (req, res) => {
     res.status(201).json({ ok: true });
 }));
 
-// Ukloni iz spremljenih
 app.delete('/api/spremljeni/:id', trebaPrijavu, asinkrono(async (req, res) => {
     const id = idIzParametra(req);
     if (id === null) return res.status(400).json({ greska: 'Neispravan id' });
@@ -406,6 +449,92 @@ app.delete('/api/spremljeni/:id', trebaPrijavu, asinkrono(async (req, res) => {
         'DELETE FROM spremljeni_oglas WHERE korisnik_id = $1 AND oglas_id = $2',
         [req.session.korisnik.id, id]
     );
+    res.json({ ok: true });
+}));
+
+app.post('/api/oglasi/:id/slike', trebaPrijavu, (req, res, next) => {
+    upload.array('slike', MAX_SLIKA)(req, res, err => {
+        if (!err) return next();
+        const poruke = {
+            LIMIT_FILE_SIZE: 'Svaka slika smije imati najviše 5 MB.',
+            LIMIT_FILE_COUNT: `Najviše ${MAX_SLIKA} slika odjednom.`,
+            LIMIT_UNEXPECTED_FILE: `Najviše ${MAX_SLIKA} slika odjednom.`
+        };
+        res.status(400).json({ greska: poruke[err.code] || 'Greška pri učitavanju slika.' });
+    });
+}, asinkrono(async (req, res) => {
+    const id = idIzParametra(req);
+    if (id === null) return res.status(400).json({ greska: 'Neispravan id' });
+
+    const datoteke = req.files || [];
+    if (datoteke.length === 0) {
+        return res.status(400).json({ greska: 'Nisi odabrao nijednu sliku.' });
+    }
+
+    const oglas = await pool.query(
+        'SELECT 1 FROM oglas WHERE id = $1 AND korisnik_id = $2 AND arhiviran_u IS NULL',
+        [id, req.session.korisnik.id]
+    );
+    if (oglas.rows.length === 0) {
+        return res.status(404).json({ greska: 'Oglas ne postoji ili nije tvoj.' });
+    }
+
+    const stanje = await pool.query(
+        'SELECT COUNT(*)::int AS n, COALESCE(MAX(redoslijed), 0) AS zadnji FROM slika_oglasa WHERE oglas_id = $1',
+        [id]
+    );
+    const { n, zadnji } = stanje.rows[0];
+    if (n + datoteke.length > MAX_SLIKA) {
+        return res.status(400).json({
+            greska: `Oglas može imati najviše ${MAX_SLIKA} slika (već ima ${n}).`
+        });
+    }
+
+    const vrste = datoteke.map(d => vrstaSlike(d.buffer));
+    if (vrste.includes(null)) {
+        return res.status(400).json({ greska: 'Dopuštene su samo JPG, PNG i WebP slike.' });
+    }
+
+    const nazivi = [];
+    try {
+        for (let i = 0; i < datoteke.length; i++) {
+            const naziv = `${crypto.randomUUID()}.${vrste[i]}`;
+            await fs.promises.writeFile(path.join(UPLOADS_DIR, naziv), datoteke[i].buffer);
+            nazivi.push(naziv);
+        }
+
+        const spremljene = [];
+        for (let i = 0; i < nazivi.length; i++) {
+            const r = await pool.query(
+                `INSERT INTO slika_oglasa (oglas_id, datoteka, redoslijed)
+                 VALUES ($1, $2, $3) RETURNING id, datoteka`,
+                [id, nazivi[i], zadnji + i + 1]
+            );
+            spremljene.push(r.rows[0]);
+        }
+        res.status(201).json({ slike: spremljene });
+    } catch (err) {
+        await Promise.all(nazivi.map(obrisiDatoteku)); 
+        throw err;
+    }
+}));
+
+app.delete('/api/oglasi/:id/slike/:slikaId', trebaPrijavu, asinkrono(async (req, res) => {
+    const id = idIzParametra(req);
+    const slikaId = Number(req.params.slikaId);
+    if (id === null || !Number.isInteger(slikaId)) {
+        return res.status(400).json({ greska: 'Neispravan id' });
+    }
+
+    const r = await pool.query(
+        `DELETE FROM slika_oglasa s USING oglas o
+         WHERE s.id = $1 AND s.oglas_id = $2 AND o.id = s.oglas_id AND o.korisnik_id = $3
+         RETURNING s.datoteka`,
+        [slikaId, id, req.session.korisnik.id]
+    );
+    if (r.rowCount === 0) return res.status(404).json({ greska: 'Slika nije pronađena' });
+
+    await obrisiDatoteku(r.rows[0].datoteka);
     res.json({ ok: true });
 }));
 

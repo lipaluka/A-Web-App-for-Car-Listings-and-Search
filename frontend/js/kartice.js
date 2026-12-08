@@ -64,9 +64,17 @@ function prikaziOglase(oglasi, kontejner, akcije, mozeSpremiti = true) {
         const kartica = document.createElement('article');
         kartica.className = 'kartica';
 
-        const slika = document.createElement('img');
-        slika.src = 'img/placeholder.jpg';
-        slika.alt = `${oglas.marka} ${oglas.model}`;
+        let slika;
+        if (oglas.naslovna_slika) {
+            slika = document.createElement('img');
+            slika.src = `/uploads/${encodeURIComponent(oglas.naslovna_slika)}`;
+            slika.alt = `${oglas.marka} ${oglas.model}`;
+            slika.loading = 'lazy';
+        } else {
+            slika = document.createElement('div');
+            slika.className = 'nema-slike';
+            slika.textContent = 'Nema slike';
+        }
 
         const info = document.createElement('div');
         info.className = 'kartica-info';

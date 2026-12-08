@@ -67,6 +67,11 @@
                 <label for="opis">Opis</label>
                 <textarea id="opis" name="opis" rows="5" maxlength="5000"></textarea>
 
+                <label for="slike">Slike (do 15; JPG, PNG ili WebP, najviše 5 MB svaka)</label>
+                <input type="file" id="slike" accept="image/jpeg,image/png,image/webp" multiple>
+                <p id="brojac-slika" class="napomena"></p>
+                <div id="pregled-slika" class="pregled-slika"></div>
+
                 <button type="submit" id="gumb-spremi">Objavi oglas</button>
                 <p class="poruka" id="poruka-oglas"></p>
             </form>
